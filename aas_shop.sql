@@ -1,5 +1,5 @@
 -- =====================================================================
--- Database: aas_shop  (UAS - Web Penjualan & Pembelian, OWASP Top 10)
+-- Database: aas_shop  (UAS - Web Penjualan & Pembelian, OWASP Top 10) 
 -- Target  : MySQL / MariaDB (XAMPP), utf8mb4, InnoDB
 -- Import  : phpMyAdmin > Import, atau: mysql -u root < aas_shop.sql
 -- =====================================================================
