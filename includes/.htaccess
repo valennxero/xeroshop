@@ -1,2 +1,24 @@
-# Blokir akses langsung lewat browser (A02/A01)
-Require all denied
+# Folder upload: file di sini TIDAK boleh dieksekusi sebagai script (A02/A05)
+Options -Indexes -ExecCGI
+<IfModule mod_php.c>
+  php_flag engine off
+</IfModule>
+<IfModule mod_php7.c>
+  php_flag engine off
+</IfModule>
+<IfModule mod_php8.c>
+  php_flag engine off
+</IfModule>
+<FilesMatch "(?i)\.(php[0-9]?|phtml|phar|pl|py|cgi|sh|htaccess)$">
+  Require all denied
+</FilesMatch>
+<IfModule mod_headers.c>
+  Header set X-Content-Type-Options "nosniff"
+</IfModule>
+
+# Bukti pembayaran bersifat privat: tidak boleh diakses langsung lewat URL.
+# Hanya bisa dilihat lewat bukti.php (dengan pengecekan hak akses).
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^bukti/ - [F,L]
+</IfModule>

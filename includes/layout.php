@@ -13,6 +13,7 @@ function nav_items(string $role): array
             ['Pembelian', 'staff/pembelian.php'],
             ['Pemesanan (PO)', 'staff/pemesanan.php'],
             ['Penjualan', 'staff/penjualan.php'],
+            ['Verifikasi Bayar', 'admin/pembayaran.php'],
             ['Laporan', 'admin/laporan.php'],
         ],
         ROLE_PEGAWAI => [
@@ -20,12 +21,13 @@ function nav_items(string $role): array
             ['Pemesanan (PO)', 'staff/pemesanan.php'],
             ['Penjualan', 'staff/penjualan.php'],
             ['Pembelian', 'staff/pembelian.php'],
-            ['Verifikasi Bayar', 'staff/pembayaran.php'],
         ],
         default => [
             ['Dashboard', 'dashboard.php'],
             ['Katalog', 'customer/katalog.php'],
+            ['Keranjang' . (($n = array_sum(array_map('intval', (array)($_SESSION['cart'] ?? [])))) > 0 ? ' (' . $n . ')' : ''), 'customer/keranjang.php'],
             ['Pesanan Saya', 'customer/pesanan.php'],
+            ['Tagihan', 'customer/pembayaran.php'],
             ['Profil', 'customer/profil.php'],
         ],
     };
@@ -43,6 +45,7 @@ function render_header(string $title): void
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title><?= e($title) ?> | <?= e(APP_NAME) ?></title>
   <link rel="stylesheet" href="<?= e(url('assets/style.css')) ?>">
+  <script src="<?= e(url('assets/app.js')) ?>" defer></script>
 </head>
 <body>
 <header class="topbar">
