@@ -99,3 +99,18 @@ tfoot th{background:#f9fafb;border-top:2px solid var(--border)}
 .stat-alert{border-color:#fecaca;background:#fef2f2}
 .stat-alert .stat-value,.stat-alert .stat-label{color:var(--danger)}
 .stat-alert .stat-value{font-weight:800}
+
+/* ---- Form baris dinamis ---- */
+.lines td{padding:6px}
+.lines select,.lines input{width:100%;padding:8px 10px}
+.lines .col-qty{width:110px}.lines .col-harga{width:170px}.lines .col-x{width:56px;text-align:center}
+
+/* ---- Profil / avatar / filter tanggal ---- */
+.usr{display:inline-flex;align-items:center;gap:8px;text-decoration:none;color:var(--text);font-weight:600}
+.usr:hover span:last-child{text-decoration:underline}
+.avatar{width:30px;height:30px;border-radius:50%;object-fit:cover;border:1px solid var(--border);background:#e0e7ff}
+.avatar-init{display:inline-flex;align-items:center;justify-content:center;color:#3730a3;font-weight:700;font-size:.85rem}
+input[readonly]{background:#f3f4f6;color:var(--muted)}
+.inline-label{display:inline-flex;align-items:center;gap:6px;margin:0;font-weight:600;font-size:.88rem}
+.inline-label input{width:auto;min-width:0}
+input[type=date]{padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:.95rem;font-family:inherit;background:#fff}

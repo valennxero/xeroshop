@@ -4,7 +4,7 @@ require_once __DIR__ . '/../includes/trx.php';
 $user = require_role(ROLE_CUSTOMER);
 $pdo  = db();
 const BYR_PATH = 'customer/pembayaran.php';
- 
+
 /* ---------- POST: unggah bukti bayar ---------- */
 if (is_post()) {
     if (post_str('do') !== 'upload') {
@@ -15,7 +15,7 @@ if (is_post()) {
         abort(404);
     }
     $back = BYR_PATH . '?id=' . $idPj;
- 
+
     try {
         $file = save_image_upload($_FILES['bukti'] ?? [], 'bukti');
     } catch (RuntimeException $e) {
@@ -26,7 +26,7 @@ if (is_post()) {
         flash('error', 'Pilih foto bukti pembayaran terlebih dahulu.');
         redirect($back);
     }
- 
+
     $res = submit_bukti_bayar($idPj, $user['id_user'], $file);
     if (!$res['ok']) {
         delete_upload('bukti', $file);   // file tidak jadi dipakai
@@ -36,7 +36,7 @@ if (is_post()) {
     flash('success', 'Bukti pembayaran terkirim. Mohon tunggu verifikasi admin.');
     redirect($back);
 }
- 
+
 /* ---------- GET: detail tagihan ---------- */
 $id = int_or_null($_GET['id'] ?? null);
 if ($id !== null) {
@@ -47,14 +47,14 @@ if ($id !== null) {
         abort(404);
     }
     require_owner_or_staff((int)$pj['id_customer']);   // faktur milik orang lain => 404
- 
+
     $st = $pdo->prepare('SELECT d.jumlah, d.harga_satuan, d.subtotal, b.nama_barang
                            FROM detail_penjualan d JOIN barang b ON b.id_barang = d.id_barang
                           WHERE d.id_penjualan = ? ORDER BY b.nama_barang');
     $st->execute([$id]);
     $items = $st->fetchAll();
- 
-    $st = $pdo->prepare('SELECT id_pembayaran, jumlah_bayar, status, tanggal_bayar, catatan_verifikasi, tanggal_verifikasi
+
+    $st = $pdo->prepare('SELECT id_pembayaran, metode, bukti_bayar, jumlah_bayar, status, tanggal_bayar, catatan_verifikasi, tanggal_verifikasi
                            FROM pembayaran WHERE id_penjualan = ? ORDER BY id_pembayaran DESC');
     $st->execute([$id]);
     $bayar = $st->fetchAll();
@@ -64,12 +64,12 @@ if ($id !== null) {
             $pending = true;
         }
     }
- 
+
     render_header('Pembayaran');
     ?>
     <div class="page-head"><h1>Pembayaran</h1>
       <a class="btn btn-secondary" href="<?= e(url(BYR_PATH)) ?>">&larr; Daftar tagihan</a></div>
- 
+
     <section class="card">
       <div class="page-head"><h2 style="margin:0"><?= e($pj['no_faktur']) ?></h2><?= status_badge($pj['status']) ?></div>
       <p class="muted">Tanggal: <?= e($pj['tanggal']) ?></p>
@@ -84,7 +84,7 @@ if ($id !== null) {
         <tfoot><tr><th colspan="3" class="num">Total tagihan</th><th class="num"><?= e(rupiah($pj['total'])) ?></th></tr></tfoot>
       </table></div>
     </section>
- 
+
     <?php if ($pj['status'] === 'belum_bayar'): ?>
     <section class="card" style="margin-top:20px">
       <h2 style="margin-top:0">Bayar dengan QR Code</h2>
@@ -119,7 +119,7 @@ if ($id !== null) {
     <?php elseif ($pj['status'] === 'dibayar'): ?>
       <div class="alert alert-success" style="margin-top:20px">Pembayaran sudah diterima. Terima kasih!</div>
     <?php endif; ?>
- 
+
     <?php if ($bayar): ?>
     <h2>Riwayat pembayaran</h2>
     <div class="table-wrap"><table>
@@ -128,7 +128,7 @@ if ($id !== null) {
       <?php foreach ($bayar as $b): ?>
         <tr><td><?= e($b['tanggal_bayar']) ?></td><td class="num"><?= e(rupiah($b['jumlah_bayar'])) ?></td>
           <td><?= status_badge($b['status']) ?></td><td><?= e($b['catatan_verifikasi']) ?></td>
-          <td><a href="<?= e(url('bukti.php?id=' . (int)$b['id_pembayaran'])) ?>" target="_blank" rel="noopener">Lihat</a></td></tr>
+          <td><?php if ($b['bukti_bayar']): ?><a href="<?= e(url('bukti.php?id=' . (int)$b['id_pembayaran'])) ?>" target="_blank" rel="noopener">Lihat</a><?php else: ?><span class="muted"><?= e($b['metode']) ?></span><?php endif; ?></td></tr>
       <?php endforeach; ?>
       </tbody>
     </table></div>
@@ -137,18 +137,18 @@ if ($id !== null) {
     render_footer();
     exit;
 }
- 
+
 /* ---------- GET: daftar tagihan ---------- */
 $st = $pdo->prepare('SELECT COUNT(*) FROM penjualan WHERE id_customer = ?');
 $st->execute([$user['id_user']]);
 [$page, $pages, $offset] = paginate((int)$st->fetchColumn(), 10, page_param());
- 
+
 $st = $pdo->prepare('SELECT p.id_penjualan, p.no_faktur, p.tanggal, p.status, p.total,
                             (SELECT b.status FROM pembayaran b WHERE b.id_penjualan = p.id_penjualan ORDER BY b.id_pembayaran DESC LIMIT 1) AS bayar_terakhir
                        FROM penjualan p WHERE p.id_customer = ? ORDER BY p.id_penjualan DESC LIMIT 10 OFFSET ' . (int)$offset);
 $st->execute([$user['id_user']]);
 $rows = $st->fetchAll();
- 
+
 render_header('Tagihan');
 ?>
 <div class="page-head"><h1>Tagihan Saya</h1></div>
@@ -165,4 +165,3 @@ render_header('Tagihan');
 </table></div>
 <?php render_pager($page, $pages, []); ?>
 <?php render_footer();
- 

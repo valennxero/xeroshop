@@ -1,13 +1,13 @@
 <?php
 declare(strict_types=1);
- 
+
 /** Ambil string dari POST (trim). Validasi panjang dilakukan terpisah. */
 function post_str(string $key): string
 {
     $v = $_POST[$key] ?? '';
     return is_string($v) ? trim($v) : '';
 }
- 
+
 /** Nilai form: pakai input lama (setelah gagal validasi) atau data dari DB. */
 function field(string $key, array $row = [], string $default = ''): string
 {
@@ -18,7 +18,7 @@ function field(string $key, array $row = [], string $default = ''): string
     }
     return e(is_scalar($v) ? (string)$v : $default);
 }
- 
+
 function field_checked(string $key, array $row = [], bool $default = true): bool
 {
     if (isset($_SESSION['old'])) {
@@ -26,7 +26,7 @@ function field_checked(string $key, array $row = [], bool $default = true): bool
     }
     return array_key_exists($key, $row) ? ((int)$row[$key] === 1) : $default;
 }
- 
+
 /** Aturan password sama dengan register. Return pesan error atau null. */
 function password_error(string $pw): ?string
 {
@@ -35,19 +35,19 @@ function password_error(string $pw): ?string
     }
     return null;
 }
- 
+
 /** Uang: hanya angka dengan titik desimal opsional, contoh 85000 atau 85000.50 */
 function parse_money(string $v): ?float
 {
-    return preg_match('/^\d{1,10}(\.\d{1,2})?$/', $v) ? (float)$v : null;
+    return preg_match('/^\d{1,9}(\.\d{1,2})?$/', $v) ? (float)$v : null;   // maks 999.999.999,99
 }
- 
+
 function page_param(): int
 {
     $p = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 100000]]);
     return $p === false ? 1 : (int)$p;
 }
- 
+
 /** @return array{0:int,1:int,2:int} [halaman, jumlahHalaman, offset] */
 function paginate(int $total, int $perPage, int $page): array
 {
@@ -55,7 +55,7 @@ function paginate(int $total, int $perPage, int $page): array
     $page  = min($page, $pages);
     return [$page, $pages, ($page - 1) * $perPage];
 }
- 
+
 function render_pager(int $page, int $pages, array $query): void
 {
     if ($pages <= 1) {
@@ -74,7 +74,7 @@ function render_pager(int $page, int $pages, array $query): void
     }
     echo '</nav>';
 }
- 
+
 /** Tombol hapus: POST + CSRF, konfirmasi lewat assets/app.js (CSP melarang inline JS). */
 function delete_form(string $path, int $id, string $confirm): void
 {
@@ -84,14 +84,13 @@ function delete_form(string $path, int $id, string $confirm): void
        . '<input type="hidden" name="id" value="' . $id . '">'
        . '<button type="submit" class="btn btn-small btn-danger">Hapus</button></form>';
 }
- 
+
 function is_fk_error(PDOException $e): bool
 {
     return $e->getCode() === '23000' && str_contains($e->getMessage(), '1451');
 }
- 
+
 function is_dup_error(PDOException $e): bool
 {
     return $e->getCode() === '23000' && str_contains($e->getMessage(), '1062');
 }
- 

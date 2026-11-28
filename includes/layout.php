@@ -10,6 +10,7 @@ function nav_items(string $role): array
             ['Kelola User', 'admin/users.php'],
             ['Kategori', 'admin/kategori.php'],
             ['Barang', 'admin/barang.php'],
+            ['Supplier', 'admin/supplier.php'],
             ['Pembelian', 'staff/pembelian.php'],
             ['Pemesanan (PO)', 'staff/pemesanan.php'],
             ['Penjualan', 'staff/penjualan.php'],
@@ -28,7 +29,7 @@ function nav_items(string $role): array
             ['Keranjang' . (($n = array_sum(array_map('intval', (array)($_SESSION['cart'] ?? [])))) > 0 ? ' (' . $n . ')' : ''), 'customer/keranjang.php'],
             ['Pesanan Saya', 'customer/pesanan.php'],
             ['Tagihan', 'customer/pembayaran.php'],
-            ['Profil', 'customer/profil.php'],
+            ['Profil', 'profil.php'],
         ],
     };
 }
@@ -64,7 +65,10 @@ function render_header(string $title): void
     <?php endforeach; ?>
   </nav>
   <div class="userbox">
-    <span><?= e($u['nama']) ?> <small class="badge"><?= e($u['role']) ?></small></span>
+    <a class="usr" href="<?= e(url('profil.php')) ?>" title="Profil saya">
+      <?php if (!empty($u['foto_profil'])): ?><img class="avatar" src="<?= e(upload_url('profil', $u['foto_profil'])) ?>" alt="">
+      <?php else: ?><span class="avatar avatar-init"><?= e(mb_strtoupper(mb_substr($u['nama'], 0, 1))) ?></span><?php endif; ?>
+      <span><?= e($u['nama']) ?></span></a> <small class="badge"><?= e($u['role']) ?></small>
     <form method="post" action="<?= e(url('logout.php')) ?>" class="inline">
       <?= csrf_field() ?>
       <button type="submit" class="btn btn-small">Logout</button>

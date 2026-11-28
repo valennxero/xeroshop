@@ -6,6 +6,7 @@ declare(strict_types=1);
  */
 
 const CART_MAX_QTY = 999;
+const MAX_CENTS    = 99999999999999;   // batas kolom DECIMAL(14,2) dalam sen
 
 /* ---------- Uang (hitung dalam sen supaya tidak ada selisih pembulatan) ---------- */
 function to_cents($v): int
@@ -116,6 +117,10 @@ function create_pemesanan(int $idCustomer, array $cart, string $alamat, string $
             $sub   = $price * $qty;
             $total += $sub;
             $lines[] = [$idB, $qty, $price, $sub];
+        }
+        if ($total > MAX_CENTS) {
+            $pdo->rollBack();
+            return $fail('Total pesanan terlalu besar.');
         }
 
         $no = generate_number('PO');
@@ -403,5 +408,250 @@ function verify_pembayaran(int $idBayar, int $idAdmin, bool $terima, string $cat
     }
 
     audit($terima ? 'PAYMENT_ACCEPTED' : 'PAYMENT_REJECTED', $pj['no_faktur'] . ' bayar_id=' . $idBayar, $idAdmin);
+    return ['ok' => true, 'error' => null];
+}
+
+
+/* ================= PEMBELIAN / RESTOCK ================= */
+
+/**
+ * Catat pembelian dari supplier dan TAMBAH stok, atomik.
+ * Total dihitung server dari baris yang valid; tidak ada nilai total dari form.
+ * @param array $lines daftar [id_barang, qty, harga_beli_dalam_sen]
+ * @return array{ok:bool, error:?string, id:?int, no:?string}
+ */
+function create_pembelian(int $idSupplier, int $idPegawai, array $lines, string $catatan): array
+{
+    $fail = static function (string $m): array {
+        return ['ok' => false, 'error' => $m, 'id' => null, 'no' => null];
+    };
+    if (!$lines) {
+        return $fail('Tambahkan minimal satu barang.');
+    }
+
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $st = $pdo->prepare('SELECT COUNT(*) FROM supplier WHERE id_supplier = ?');
+        $st->execute([$idSupplier]);
+        if ((int)$st->fetchColumn() !== 1) {
+            $pdo->rollBack();
+            return $fail('Supplier tidak valid.');
+        }
+
+        // Kunci baris barang (urutan id konsisten) supaya penambahan stok tidak bentrok dengan persetujuan PO
+        $ids = array_values(array_unique(array_map(static function ($l) { return (int)$l[0]; }, $lines)));
+        sort($ids);
+        $in = implode(',', array_fill(0, count($ids), '?'));
+        $st = $pdo->prepare('SELECT id_barang, nama_barang, stok FROM barang WHERE id_barang IN (' . $in . ') ORDER BY id_barang FOR UPDATE');
+        $st->execute($ids);
+        $barang = [];
+        foreach ($st->fetchAll() as $b) {
+            $barang[(int)$b['id_barang']] = $b;
+        }
+
+        $total  = 0;
+        $addQty = [];
+        foreach ($lines as [$idB, $qty, $hargaCents]) {
+            if (!isset($barang[$idB])) {
+                $pdo->rollBack();
+                return $fail('Ada barang yang tidak valid.');
+            }
+            $total += $hargaCents * $qty;
+            $addQty[$idB] = ($addQty[$idB] ?? 0) + $qty;
+        }
+        if ($total > MAX_CENTS) {
+            $pdo->rollBack();
+            return $fail('Total pembelian terlalu besar.');
+        }
+        foreach ($addQty as $idB => $qty) {
+            if ((int)$barang[$idB]['stok'] + $qty > 2000000000) {
+                $pdo->rollBack();
+                return $fail('Stok "' . $barang[$idB]['nama_barang'] . '" melebihi batas.');
+            }
+        }
+
+        $no = generate_number('PB');
+        $pdo->prepare('INSERT INTO pembelian (no_pembelian, id_supplier, id_pegawai, total, catatan) VALUES (?, ?, ?, ?, ?)')
+            ->execute([$no, $idSupplier, $idPegawai, from_cents($total), $catatan !== '' ? $catatan : null]);
+        $idPb = (int)$pdo->lastInsertId();
+
+        $ins = $pdo->prepare('INSERT INTO detail_pembelian (id_pembelian, id_barang, jumlah, harga_beli, subtotal) VALUES (?, ?, ?, ?, ?)');
+        foreach ($lines as [$idB, $qty, $hargaCents]) {
+            $ins->execute([$idPb, $idB, $qty, from_cents($hargaCents), from_cents($hargaCents * $qty)]);
+        }
+        $upd = $pdo->prepare('UPDATE barang SET stok = stok + ? WHERE id_barang = ?');
+        foreach ($addQty as $idB => $qty) {
+            $upd->execute([$qty, $idB]);
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+
+    audit('CREATE_PEMBELIAN', $no . ' total=' . from_cents($total), $idPegawai);
+    return ['ok' => true, 'error' => null, 'id' => $idPb, 'no' => $no];
+}
+
+
+/* ================= PENJUALAN ================= */
+
+/** Tanggal Y-m-d yang valid dari input, atau null. */
+function date_param(string $v): ?string
+{
+    $d = DateTime::createFromFormat('!Y-m-d', $v);
+    return ($d && $d->format('Y-m-d') === $v) ? $v : null;
+}
+
+/**
+ * Penjualan langsung (walk-in) yang dibayar tunai di tempat.
+ * Harga SELALU dari database. Stok dikunci lalu dikurangi, faktur dan pembayaran tunai dibuat sekaligus.
+ * @param array $lines daftar [id_barang, qty]
+ * @return array{ok:bool, error:?string, id:?int, no:?string}
+ */
+function create_penjualan_langsung(int $idCustomer, int $idStaff, array $lines, string $catatan): array
+{
+    $fail = static function (string $m): array {
+        return ['ok' => false, 'error' => $m, 'id' => null, 'no' => null];
+    };
+    if (!$lines) {
+        return $fail('Tambahkan minimal satu barang.');
+    }
+    $agg = [];
+    foreach ($lines as [$idB, $qty]) {
+        $agg[(int)$idB] = ($agg[(int)$idB] ?? 0) + (int)$qty;
+    }
+    ksort($agg);
+
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $st = $pdo->prepare("SELECT COUNT(*) FROM users u JOIN roles r ON r.id_role = u.id_role
+                              WHERE u.id_user = ? AND u.is_active = 1 AND r.nama_role = 'customer'");
+        $st->execute([$idCustomer]);
+        if ((int)$st->fetchColumn() !== 1) {
+            $pdo->rollBack();
+            return $fail('Customer tidak valid.');
+        }
+
+        $ids = array_keys($agg);
+        $in  = implode(',', array_fill(0, count($ids), '?'));
+        $st  = $pdo->prepare('SELECT id_barang, nama_barang, harga_jual, stok, is_active FROM barang WHERE id_barang IN (' . $in . ') ORDER BY id_barang FOR UPDATE');
+        $st->execute($ids);
+        $barang = [];
+        foreach ($st->fetchAll() as $b) {
+            $barang[(int)$b['id_barang']] = $b;
+        }
+
+        $total = 0;
+        $rows  = [];
+        foreach ($agg as $idB => $qty) {
+            $b = $barang[$idB] ?? null;
+            if ($b === null || (int)$b['is_active'] !== 1) {
+                $pdo->rollBack();
+                return $fail('Ada barang yang tidak tersedia.');
+            }
+            if ($qty > (int)$b['stok']) {
+                $pdo->rollBack();
+                return $fail('Stok "' . $b['nama_barang'] . '" tidak mencukupi (tersedia ' . (int)$b['stok'] . ').');
+            }
+            $price = to_cents($b['harga_jual']);
+            $sub   = $price * $qty;
+            $total += $sub;
+            $rows[] = [$idB, $qty, $price, $sub];
+        }
+        if ($total > MAX_CENTS) {
+            $pdo->rollBack();
+            return $fail('Total penjualan terlalu besar.');
+        }
+
+        $upd = $pdo->prepare('UPDATE barang SET stok = stok - ? WHERE id_barang = ?');
+        foreach ($rows as [$idB, $qty]) {
+            $upd->execute([$qty, $idB]);
+        }
+
+        $faktur = generate_number('INV');
+        $pdo->prepare("INSERT INTO penjualan (no_faktur, id_pemesanan, id_customer, id_pegawai, status, total) VALUES (?, NULL, ?, ?, 'dibayar', ?)")
+            ->execute([$faktur, $idCustomer, $idStaff, from_cents($total)]);
+        $idPj = (int)$pdo->lastInsertId();
+
+        $ins = $pdo->prepare('INSERT INTO detail_penjualan (id_penjualan, id_barang, jumlah, harga_satuan, subtotal) VALUES (?, ?, ?, ?, ?)');
+        foreach ($rows as [$idB, $qty, $price, $sub]) {
+            $ins->execute([$idPj, $idB, $qty, from_cents($price), from_cents($sub)]);
+        }
+
+        $note = 'Penjualan langsung (tunai)' . ($catatan !== '' ? ': ' . $catatan : '');
+        $pdo->prepare("INSERT INTO pembayaran (id_penjualan, metode, jumlah_bayar, bukti_bayar, status, id_verifikator, tanggal_verifikasi, catatan_verifikasi)
+                       VALUES (?, 'tunai', ?, NULL, 'diterima', ?, NOW(), ?)")
+            ->execute([$idPj, from_cents($total), $idStaff, mb_substr($note, 0, 255)]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+
+    audit('CREATE_PENJUALAN', $faktur . ' total=' . from_cents($total), $idStaff);
+    return ['ok' => true, 'error' => null, 'id' => $idPj, 'no' => $faktur];
+}
+
+/**
+ * Batalkan faktur yang belum dibayar: stok dikembalikan, PO terkait menjadi 'dibatalkan'.
+ * @return array{ok:bool, error:?string}
+ */
+function cancel_penjualan(int $idPj, int $idAdmin): array
+{
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $st = $pdo->prepare('SELECT id_penjualan, id_pemesanan, status, no_faktur FROM penjualan WHERE id_penjualan = ? FOR UPDATE');
+        $st->execute([$idPj]);
+        $pj = $st->fetch();
+        if (!$pj) {
+            $pdo->rollBack();
+            return ['ok' => false, 'error' => 'Faktur tidak ditemukan.'];
+        }
+        if ($pj['status'] !== 'belum_bayar') {
+            $pdo->rollBack();
+            return ['ok' => false, 'error' => 'Hanya faktur berstatus belum bayar yang dapat dibatalkan.'];
+        }
+        $st = $pdo->prepare("SELECT COUNT(*) FROM pembayaran WHERE id_penjualan = ? AND status = 'menunggu_verifikasi'");
+        $st->execute([$idPj]);
+        if ((int)$st->fetchColumn() > 0) {
+            $pdo->rollBack();
+            return ['ok' => false, 'error' => 'Ada bukti pembayaran yang menunggu verifikasi. Terima atau tolak dulu sebelum membatalkan faktur.'];
+        }
+
+        $st = $pdo->prepare('SELECT id_barang, SUM(jumlah) AS qty FROM detail_penjualan WHERE id_penjualan = ? GROUP BY id_barang ORDER BY id_barang');
+        $st->execute([$idPj]);
+        $details = $st->fetchAll();
+        if ($details) {
+            $ids = array_map(static function ($d) { return (int)$d['id_barang']; }, $details);
+            $in  = implode(',', array_fill(0, count($ids), '?'));
+            $pdo->prepare('SELECT id_barang FROM barang WHERE id_barang IN (' . $in . ') ORDER BY id_barang FOR UPDATE')->execute($ids);
+            $upd = $pdo->prepare('UPDATE barang SET stok = stok + ? WHERE id_barang = ?');
+            foreach ($details as $d) {
+                $upd->execute([(int)$d['qty'], (int)$d['id_barang']]);
+            }
+        }
+
+        $pdo->prepare("UPDATE penjualan SET status = 'batal' WHERE id_penjualan = ?")->execute([$idPj]);
+        if ($pj['id_pemesanan'] !== null) {
+            $pdo->prepare("UPDATE pemesanan SET status = 'dibatalkan' WHERE id_pemesanan = ? AND status = 'disetujui'")
+                ->execute([(int)$pj['id_pemesanan']]);
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+
+    audit('CANCEL_PENJUALAN', $pj['no_faktur'], $idAdmin);
     return ['ok' => true, 'error' => null];
 }

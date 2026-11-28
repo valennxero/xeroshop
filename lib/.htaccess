@@ -1,0 +1,2 @@
+# Library pihak ketiga hanya boleh di-load oleh PHP, bukan diakses lewat browser
+Require all denied
